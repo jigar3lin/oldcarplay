@@ -1,4 +1,4 @@
-name: Build OldCarPlay Universal Release APK
+name: Build OldCarPlay 16KB Universal APK
 
 on:
   workflow_dispatch:
@@ -26,19 +26,44 @@ jobs:
       - name: Fetch QuickJS source
         run: bash tools/setup_quickjs.sh
 
-      - name: Configure 32/64-bit ABI & 16KB Page Size
+      - name: Patch Android 14+ Receiver Exported & 16KB Alignment
         run: |
+          python3 -c '
+          import glob, re
+          for path in glob.glob("app/src/main/java/**/*.java", recursive=True):
+              with open(path, "r", encoding="utf-8") as f:
+                  content = f.read()
+              new_content = re.sub(
+                  r"\b([a-zA-Z0-9_.]+\.)?registerReceiver\(\s*([^,;()]+?)\s*,\s*([^,;()]+?)\s*\)",
+                  r"(android.os.Build.VERSION.SDK_INT >= 33 ? \1registerReceiver(\2, \3, 2) : \1registerReceiver(\2, \3))",
+                  content
+              )
+              if new_content != content:
+                  with open(path, "w", encoding="utf-8") as f:
+                      f.write(new_content)
+                  print("Patched:", path)
+          '
+
           if grep -q "abiFilters" app/build.gradle; then
             sed -i 's/abiFilters.*/abiFilters "armeabi-v7a", "arm64-v8a"/g' app/build.gradle
           else
             sed -i '/defaultConfig {/a \        ndk { abiFilters "armeabi-v7a", "arm64-v8a" }' app/build.gradle
           fi
-          
-          if grep -q "cppFlags" app/build.gradle; then
-            sed -i 's/cppFlags.*/cppFlags "-Wl,-z,max-page-size=16384"/g' app/build.gradle
-          else
-            sed -i '/defaultConfig {/a \        externalNativeBuild { cmake { cppFlags "-Wl,-z,max-page-size=16384" } }' app/build.gradle
-          fi
+
+          sed -i 's/conscrypt-android:[0-9.]\+/conscrypt-android:2.5.3/g' app/build.gradle
+
+          cat << 'EOF' >> app/build.gradle
+
+          android {
+              defaultConfig {
+                  externalNativeBuild {
+                      cmake {
+                          arguments "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,max-page-size=16384"
+                      }
+                  }
+              }
+          }
+          EOF
 
       - name: Generate Keystore & Configure Release Signing
         run: |
@@ -72,5 +97,5 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: oldcarplay-universal-release-apk
+          name: oldcarplay-16kb-release-apk
           path: app/build/outputs/apk/release/app-release.apk
