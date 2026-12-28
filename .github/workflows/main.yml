@@ -1,4 +1,4 @@
-name: Build OldCarPlay Universal APK
+name: Build OldCarPlay Universal Release APK
 
 on:
   workflow_dispatch:
@@ -26,22 +26,51 @@ jobs:
       - name: Fetch QuickJS source
         run: bash tools/setup_quickjs.sh
 
-      - name: Configure 32-bit & 64-bit ABI
+      - name: Configure 32/64-bit ABI & 16KB Page Size
         run: |
           if grep -q "abiFilters" app/build.gradle; then
             sed -i 's/abiFilters.*/abiFilters "armeabi-v7a", "arm64-v8a"/g' app/build.gradle
           else
             sed -i '/defaultConfig {/a \        ndk { abiFilters "armeabi-v7a", "arm64-v8a" }' app/build.gradle
           fi
+          
+          if grep -q "cppFlags" app/build.gradle; then
+            sed -i 's/cppFlags.*/cppFlags "-Wl,-z,max-page-size=16384"/g' app/build.gradle
+          else
+            sed -i '/defaultConfig {/a \        externalNativeBuild { cmake { cppFlags "-Wl,-z,max-page-size=16384" } }' app/build.gradle
+          fi
+
+      - name: Generate Keystore & Configure Release Signing
+        run: |
+          keytool -genkeypair -v -keystore app/release.jks -alias oldcarplay -keyalg RSA -keysize 2048 -validity 10000 -storepass 123456 -keypass 123456 -dname "CN=OldCarPlay, OU=Dev, O=OldCarPlay, L=City, S=State, C=CN"
+          cat << 'EOF' >> app/build.gradle
+
+          android {
+              signingConfigs {
+                  release {
+                      storeFile file("release.jks")
+                      storePassword "123456"
+                      keyAlias "oldcarplay"
+                      keyPassword "123456"
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.release
+                      minifyEnabled false
+                  }
+              }
+          }
+          EOF
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Debug APK
-        run: gradle assembleDebug
+      - name: Build Release APK
+        run: gradle assembleRelease
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: oldcarplay-universal-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: oldcarplay-universal-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
